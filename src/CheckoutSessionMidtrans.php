@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace Sunrice\CommerceMidtrans;
 
-use Sunrice\Commerce\Payments\Contracts\StartsCheckoutSession;
-
-// Older Commerce releases still use the same gateway after placing an order.
-if (interface_exists(StartsCheckoutSession::class)) {
-    final class CheckoutSessionMidtrans extends Midtrans implements StartsCheckoutSession {}
-}
+/**
+ * @deprecated 0.3.0 Midtrans itself opens hosted checkout sessions now (Commerce 0.6 has them);
+ *             kept so code naming this class keeps working.
+ */
+final class CheckoutSessionMidtrans extends Midtrans {}

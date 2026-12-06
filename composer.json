@@ -16,7 +16,6 @@
         "illuminate/contracts": "^13.0",
         "illuminate/http": "^13.0",
         "illuminate/support": "^13.0",
-        "midtrans/midtrans-php": "^2.6",
         "spatie/laravel-package-tools": "^1.93",
         "sunrice/commerce": "^0.6"
     },

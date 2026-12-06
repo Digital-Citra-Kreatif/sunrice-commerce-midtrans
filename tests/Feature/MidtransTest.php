@@ -18,9 +18,10 @@ use Sunrice\Commerce\Payments\PaymentContext;
 use Sunrice\Commerce\Payments\PaymentManager;
 use Sunrice\Commerce\Pricing\CalculationState;
 use Sunrice\Commerce\Settings\StoreSettings;
-use Sunrice\CommerceMidtrans\CheckoutSessionMidtrans;
+use Sunrice\CommerceMidtrans\MidtransHttpClient;
 use Sunrice\CommerceMidtrans\Midtrans;
 use Sunrice\CommerceMidtrans\MidtransClient;
+use Sunrice\CommerceMidtrans\MidtransException;
 use Workbench\App\Commerce\TestDeposit;
 
 /*
@@ -55,7 +56,30 @@ beforeEach(function () {
 
         public function status(string $orderId, string $serverKey, bool $production): array
         {
-            return $this->statuses[$orderId] ?? throw new RuntimeException('Not found', 404);
+            return $this->statuses[$orderId] ?? throw new MidtransException('Not found', 404);
+        }
+
+        public array $expired = [];
+
+        public function expire(string $orderId, string $serverKey, bool $production): array
+        {
+            $this->expired[] = $orderId;
+
+            return ['status_code' => '407', 'transaction_status' => 'expire'];
+        }
+
+        public array $refunds = [];
+
+        public function refund(string $orderId, array $params, string $serverKey, bool $production): array
+        {
+            $this->refunds[] = [$orderId, $params];
+
+            return ['status_code' => '200', 'refund_key' => $params['refund_key'], 'refund_amount' => $params['amount']];
+        }
+
+        public function cancelSnap(string $token, string $serverKey, bool $production): bool
+        {
+            return true;
         }
     };
     app()->instance(MidtransClient::class, $this->midtrans);
@@ -68,6 +92,17 @@ function placeWithMidtrans(Variant $mug): Order
     $input = checkoutInput(['payment_method' => 'midtrans']);
     test()->post('/checkout', [...$input, 'action' => 'place', 'totals_hash' => seenHash($cart, $input)])
         ->assertRedirect('https://app.sandbox.midtrans.com/snap/v4/redirection/tok-1');
+    expect(Order::query()->count())->toBe(0); // a hosted session: placed once Midtrans has a transaction
+
+    // The shopper picks a channel on Snap (a BCA virtual account): Midtrans notifies "pending" and the order is placed.
+    $reference = test()->midtrans->created[0][0]['transaction_details']['order_id'];
+    $pending = ['order_id' => $reference, 'status_code' => '201', 'gross_amount' => '60000.00', 'transaction_id' => 'tx-1', 'transaction_status' => 'pending',
+        'payment_type' => 'bank_transfer', 'va_numbers' => [['bank' => 'bca', 'va_number' => '12345678901']], 'currency' => 'IDR'];
+    $pending['signature_key'] = hash('sha512', $reference.'201'.'60000.00'.'SB-Mid-server-test');
+    // Commerce asks Midtrans before it places a hosted session's order.
+    test()->midtrans->statuses[$reference] = $pending;
+    test()->postJson('/commerce/webhooks/midtrans', $pending)->assertOk();
+    unset(test()->midtrans->statuses[$reference]);
 
     return Order::query()->sole();
 }
@@ -107,12 +142,12 @@ it('starts a Snap transaction once per payment and sends the customer to it', fu
         ->and($params['customer_details']['email'])->toBe('rina@example.com')
         ->and($params['callbacks']['finish'])->toEndWith("/order/{$order->order_key}/payment/return")
         ->and($params['expiry']['duration'])->toBeGreaterThan(1430)
-        ->and($payment->reference)->toStartWith(preg_replace('/[^A-Za-z0-9]/', '', (string) $order->number).'-'.$payment->id.'-')
+        ->and($payment->reference)->toMatch('/^[A-Za-z0-9]+-'.$payment->id.'-[a-z0-9]{4}$/')
         ->and($payment->instructions['url'])->toBe('https://app.sandbox.midtrans.com/snap/v4/redirection/tok-1')
         ->and($payment->meta['sandbox'])->toBeTrue();
 
-    // Paying again with the same method keeps the payment and its Snap page.
-    $this->post("/order/{$order->order_key}/pay", ['payment_method' => 'midtrans'])->assertRedirect('https://app.sandbox.midtrans.com/snap/v4/redirection/tok-1');
+    // The transaction is under way at Midtrans: paying again opens no second Snap page (no double charge).
+    $this->post("/order/{$order->order_key}/pay", ['payment_method' => 'midtrans']);
     expect($this->midtrans->created)->toHaveCount(1);
 
     $this->get($order->url())->assertOk()->assertSee('Bayar lewat Midtrans.')->assertSee('https://app.sandbox.midtrans.com/snap/v4/redirection/tok-1');
@@ -129,7 +164,7 @@ it('marks the payment paid on a signed settlement, once', function () {
 
     midtransNotify($order, ['transaction_status' => 'settlement'])->assertOk()->assertJson(['duplicate' => true]);
     expect($order->fresh()->paid_total)->toBe(60000)
-        ->and(WebhookCall::query()->orderBy('id')->pluck('status')->all())->toBe(['processed', 'ignored']);
+        ->and(WebhookCall::query()->orderBy('id')->pluck('status')->all())->toBe(['processed', 'processed', 'ignored']);
     Event::assertDispatchedTimes(PaymentRecorded::class, 1);
 });
 
@@ -138,11 +173,12 @@ it('refuses a bad signature, another key and a different amount', function () {
 
     midtransNotify($order, ['transaction_status' => 'settlement', 'signature_key' => str_repeat('0', 128)])->assertStatus(400);
     midtransNotify($order, ['transaction_status' => 'settlement'], 'Mid-server-live')->assertStatus(400);
-    midtransNotify($order, ['transaction_status' => 'settlement', 'gross_amount' => '1000.00'])->assertStatus(400);
+    // A different amount is signed, so it's answered (Midtrans stops resending) but never recorded as paid.
+    midtransNotify($order, ['transaction_status' => 'settlement', 'gross_amount' => '1000.00'])->assertOk();
 
     expect($order->fresh()->payment_status)->toBe('unpaid')
-        ->and(WebhookCall::query()->pluck('status')->unique()->all())->toBe(['failed'])
-        ->and(WebhookCall::query()->latest('id')->value('error'))->toBe('The paid amount does not match the payment.');
+        ->and(WebhookCall::query()->orderBy('id')->pluck('status')->all())->toBe(['processed', 'failed', 'failed', 'ignored'])
+        ->and($order->events()->where('type', 'note')->pluck('message')->implode(' '))->toContain('1.000');
 });
 
 it('keeps pending and challenged payments pending', function () {
@@ -207,7 +243,8 @@ it('charges a deposit at checkout and the balance as its own Snap transaction', 
         ->and($this->midtrans->created[1][0]['transaction_details'])->toBe(['order_id' => $balance->reference, 'gross_amount' => 42000]);
 
     // The deposit's amount on the balance's transaction isn't the balance.
-    midtransNotify($order, ['order_id' => $balance->reference, 'transaction_id' => 'tx-2', 'transaction_status' => 'settlement', 'gross_amount' => '18000.00'])->assertStatus(400);
+    midtransNotify($order, ['order_id' => $balance->reference, 'transaction_id' => 'tx-2', 'transaction_status' => 'settlement', 'gross_amount' => '18000.00'])->assertOk();
+    expect($balance->fresh()->status)->toBe('pending');
     midtransNotify($order, ['order_id' => $balance->reference, 'transaction_id' => 'tx-2', 'transaction_status' => 'settlement', 'gross_amount' => '42000.00'])->assertOk();
     $order->refresh();
     expect([$order->status, $order->payment_status, $order->paid_total])->toBe(['processing', 'paid', 60000]);
@@ -241,7 +278,16 @@ it('shows which keys are set in its settings, never the keys', function () {
 
 it('distinguishes an unopened session from a pending payment and confirms cancellation', function () {
     $payment = (new Payment)->forceFill(['reference' => 'snap-order', 'meta' => ['snap_token' => 'tok-1', 'sandbox' => true]]);
-    $method = app(Midtrans::class);
+    app()->instance(MidtransClient::class, $http = new class(app(MidtransHttpClient::class), $this->midtrans) extends MidtransHttpClient
+    {
+        public function __construct(private MidtransHttpClient $real, private MidtransClient $fake) {}
+
+        public function status(string $orderId, string $serverKey, bool $production): array
+        {
+            return $this->fake->status($orderId, $serverKey, $production);
+        }
+    });
+    $method = new Midtrans($http);
     $url = 'https://app.sandbox.midtrans.com/snap/v1/transactions/tok-1/cancel';
     Http::preventStrayRequests();
     Http::fake([$url => Http::sequence()
@@ -260,14 +306,11 @@ it('distinguishes an unopened session from a pending payment and confirms cancel
 });
 
 it('preserves checkout until a Midtrans payment starts on Commerce with hosted sessions', function () {
-    app(Commerce::class)->registerPaymentMethod(CheckoutSessionMidtrans::class);
     $cart = cartWith([[$this->mug, 1]]);
     $input = checkoutInput(['payment_method' => 'midtrans']);
     $place = fn () => $this->post('/checkout', [...$input, 'action' => 'place', 'totals_hash' => seenHash($cart, $input)]);
     $place()->assertRedirect('https://app.sandbox.midtrans.com/snap/v4/redirection/tok-1');
     expect(Order::query()->count())->toBe(0);
-    Http::preventStrayRequests();
-    Http::fake(['https://app.sandbox.midtrans.com/snap/v1/transactions/tok-1/cancel' => Http::response(['canceled_at' => '2026-11-20T10:00:00Z'])]);
     $this->get('/checkout')->assertOk()->assertSee('Jl. Sarijadi 1');
 
     $place()->assertRedirect('https://app.sandbox.midtrans.com/snap/v4/redirection/tok-2');
@@ -277,5 +320,4 @@ it('preserves checkout until a Midtrans payment starts on Commerce with hosted s
     $order = Order::query()->sole();
     $response->assertRedirect($order->url());
     expect($order->total)->toBe(60000)->and($order->payment()->reference)->toBe($reference);
-    Http::assertSentCount(1);
 })->skip(! interface_exists(StartsCheckoutSession::class), 'Commerce does not support hosted checkout sessions');

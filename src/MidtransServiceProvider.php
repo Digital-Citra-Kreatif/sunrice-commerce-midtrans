@@ -4,16 +4,17 @@ declare(strict_types=1);
 
 namespace Sunrice\CommerceMidtrans;
 
+use Illuminate\Support\Facades\Event;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 use Sunrice\Commerce\Facades\Commerce;
 use Sunrice\Commerce\Features\Feature;
-use Sunrice\Commerce\Payments\Contracts\StartsCheckoutSession;
+use Sunrice\Commerce\Payments\Events\PaymentRecorded;
 
 /**
- * The Midtrans module and payment method for Sunrice Commerce. Keys come
- * from config/commerce-midtrans.php (.env); the SDK client can be swapped
- * in the container.
+ * The Midtrans module, payment method and health check for Sunrice
+ * Commerce. Keys come from config/commerce-midtrans.php (.env); the HTTP
+ * client can be swapped in the container.
  */
 class MidtransServiceProvider extends PackageServiceProvider
 {
@@ -25,13 +26,16 @@ class MidtransServiceProvider extends PackageServiceProvider
 
     public function packageRegistered(): void
     {
-        $this->app->bindIf(MidtransClient::class, MidtransSdkClient::class);
+        $this->app->bindIf(MidtransClient::class, MidtransHttpClient::class);
+        $this->app->singleton(Outage::class, fn () => new Outage('midtrans'));
     }
 
     public function packageBooted(): void
     {
         Commerce::registerFeature(new Feature('midtrans', 'payments', 'Midtrans', 'Cards, e-wallets, QRIS and virtual accounts on Midtrans Snap. Needs MIDTRANS_SERVER_KEY.',
             ['payments'], ['shop', 'quote'], default: false));
-        Commerce::registerPaymentMethod(interface_exists(StartsCheckoutSession::class) ? CheckoutSessionMidtrans::class : Midtrans::class);
+        Commerce::registerPaymentMethod(Midtrans::class);
+        Commerce::registerHealthCheck(MidtransHealthCheck::class);
+        Event::listen(PaymentRecorded::class, ClosePaymentPage::class);
     }
 }
