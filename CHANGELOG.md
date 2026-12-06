@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-06)
+
+Needs Sunrice Commerce 0.6 (`sunrice/commerce` `^0.6`, Sunrice 0.8). Update with
+`composer require sunrice/commerce-midtrans:^0.3 -W`. No migration. Store owners: see
+[docs/setup.md](docs/setup.md) for keys, the notification URL and the go-live checklist.
+
+- **Breaking**: no Midtrans SDK. `MidtransSdkClient` and the `midtrans/midtrans-php` dependency are
+  gone; `MidtransHttpClient` (Laravel's HTTP client) is bound instead, with connect/total timeouts and
+  retries on no answer or a 5xx. `MidtransClient` gains `expire()`, `refund()` and `cancelSnap()`.
+- **Hosted checkout always**: `Midtrans` itself implements `StartsCheckoutSession`;
+  `CheckoutSessionMidtrans` stays as a deprecated alias.
+- **Mode check**: a notification for a payment made in the other mode (sandbox vs live) is refused,
+  so a test payment can never pay a live order; status checks, refunds and cancels use the payment's
+  own mode's key.
+- **Amount and currency mismatches** are noted on the order's timeline and answered `200`
+  (ignored) instead of `400`, so Midtrans stops resending them; they are never recorded as paid.
+- **Refunds from the admin** through Midtrans' refund API (idempotent `refund_key`); bank transfers
+  are refused with a clear message. Refund notifications for a refund the admin started aren't
+  counted twice.
+- **Closing pages**: when Commerce cancels or expires a Midtrans payment (cancelled order, another
+  method chosen, deadline), a queued job expires the transaction at Midtrans (`SupportsCancel`).
+- **Failover**: 3 failed Snap pages within 5 minutes take Midtrans off checkout for 5 minutes, so
+  shoppers get the next method in the store's payment order (e.g. Xendit); configurable.
+- **Health check** "Midtrans payments": Not configured / switched on without a key / sandbox in
+  production / down. The settings form starts with the same status line.
+- Notification data kept on the payment is a whitelist (no signature).
+- Docs: [docs/setup.md](docs/setup.md); tests with `Http::fake()` and Midtrans' documented payloads.
+
 ## 0.2.0 (2026-11-21)
 
 Works with Sunrice Commerce 0.4 (and Sunrice 0.8) as well as 0.1 to 0.3 (`sunrice/commerce`

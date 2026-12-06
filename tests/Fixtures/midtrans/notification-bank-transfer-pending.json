@@ -1,0 +1,17 @@
+{
+  "va_numbers": [{ "va_number": "12345678901", "bank": "bca" }],
+  "transaction_time": "2026-12-06 10:00:00",
+  "transaction_status": "pending",
+  "transaction_id": "9aed5972-5b6a-401e-894b-a32c91ed1a3a",
+  "status_message": "midtrans payment notification",
+  "status_code": "201",
+  "signature_key": "",
+  "payment_type": "bank_transfer",
+  "payment_amounts": [],
+  "order_id": "",
+  "merchant_id": "G141532850",
+  "gross_amount": "60000.00",
+  "fraud_status": "accept",
+  "expiry_time": "2026-12-07 10:00:00",
+  "currency": "IDR"
+}

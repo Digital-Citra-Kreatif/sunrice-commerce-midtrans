@@ -18,10 +18,10 @@ use Sunrice\Commerce\Payments\PaymentContext;
 use Sunrice\Commerce\Payments\PaymentManager;
 use Sunrice\Commerce\Pricing\CalculationState;
 use Sunrice\Commerce\Settings\StoreSettings;
-use Sunrice\CommerceMidtrans\MidtransHttpClient;
 use Sunrice\CommerceMidtrans\Midtrans;
 use Sunrice\CommerceMidtrans\MidtransClient;
 use Sunrice\CommerceMidtrans\MidtransException;
+use Sunrice\CommerceMidtrans\MidtransHttpClient;
 use Workbench\App\Commerce\TestDeposit;
 
 /*

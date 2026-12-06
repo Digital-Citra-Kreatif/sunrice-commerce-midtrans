@@ -5,8 +5,11 @@ the customer is sent to Midtrans' payment page and picks a card, e-wallet, QRIS,
 other channel there. Notifications are verified, mapped to the payment's state and recorded by
 commerce; the order follows.
 
-Requirements: PHP 8.4+, Laravel 13, Sunrice Commerce 0.1, 0.2, 0.3 or 0.4 (`sunrice/commerce`, which Composer installs with it), a
-store in IDR. The Midtrans SDK (`midtrans/midtrans-php`) comes with the package.
+Requirements: PHP 8.4+, Laravel 13, Sunrice Commerce 0.6 (`sunrice/commerce` `^0.6`, on Sunrice
+0.8), a store in IDR. No SDK: the package talks to Midtrans' API with Laravel's HTTP client.
+
+**Setting it up for a store (sandbox keys, the URL to paste in Midtrans' dashboard, the go-live
+checklist): [docs/setup.md](docs/setup.md).**
 
 ## Contents
 
@@ -100,12 +103,24 @@ the production key and notification URL are in place.
   and Snap token are stored on the payment. Paying again with the same method reuses the page; the
   order page and the "order received" email link to it while the payment is pending.
 - Notifications are verified with `signature_key` = SHA-512 of `order_id`, `status_code`,
-  `gross_amount` and the server key. A bad signature, or a paid amount that isn't the payment's,
-  answers `400` (the call is logged `failed`).
+  `gross_amount` and the server key of the payment's own mode. A bad signature, or a notification
+  for a payment made in the other mode (a sandbox payment after going live), answers `400` (logged
+  `failed`).
+- A signed notification whose amount or currency isn't the payment's (under- or overpaid) is never
+  recorded as paid: the order's timeline notes both amounts once, and the call answers `200`
+  (logged `ignored`) so Midtrans stops resending it. Staff check the dashboard and mark the order
+  paid if the money arrived.
+- Commerce ignores what can't move a payment forward, so a late `pending` or `expire` after
+  `settlement` changes nothing, and a `settlement` after the order expired is recorded as "paid after
+  cancellation" (staff are emailed to refund or reinstate it).
+- When Commerce closes a payment (cancelled order, expired deadline, another method chosen on the
+  pay page) a queued job expires the Midtrans transaction, or cancels the unused Snap page.
+- Repeated failures to open Snap take the method off checkout for a while (failover, see
+  [docs/setup.md](docs/setup.md#failover)).
 - The event id is the transaction id with the status (and fraud status, and refunded total), so a
   repeated notification is a duplicate and changes nothing.
 - When the customer comes back, and once before an unpaid order expires, the method asks Midtrans
-  for the status (`Transaction::status`) instead of trusting the query string. A transaction
+  for the status (`GET /v2/{order_id}/status`) instead of trusting the query string. A transaction
   Midtrans doesn't know yet (the customer never chose a channel) stays pending.
 
 ## Status mapping
@@ -122,11 +137,14 @@ Paid times come from `settlement_time` (or `transaction_time`), read in Asia/Jak
 
 ## Refunds
 
-Refund in the Midtrans dashboard. Midtrans then sends a `refund` or `partial_refund` notification,
-and the method records the difference between Midtrans' refunded total (the sum of its `refunds`)
-and what the payment already has, so each refund is counted once, also when staff recorded
-it in the admin first. A full refund marks the payment
-refunded. The method does not send refunds to Midtrans from the store's admin.
+- **From the store's admin** (order → Refund, through the payment provider): the method calls
+  Midtrans' refund API with an idempotent `refund_key`, for channels Midtrans can refund (cards,
+  GoPay, ShopeePay, QRIS and other e-wallets). Bank transfers and convenience-store payments can't be
+  refunded by Midtrans: the refund is refused with that message, nothing is recorded, and staff
+  transfer the money back and record a manual refund.
+- **From the Midtrans dashboard**: Midtrans sends a `refund` or `partial_refund` notification and the
+  method records what Midtrans refunded beyond what the payment already has, so each refund is
+  counted once (a refund the admin started is left to that refund).
 
 ## The scheduler
 
@@ -154,7 +172,7 @@ Partially paid.
 ## Troubleshooting
 
 Commerce stores every call to `/commerce/webhooks/midtrans` in the `commerce_webhook_calls` table
-(kept 30 days, `commerce.webhooks.keep_days`). The admin has no page for it, so query it:
+(kept 90 days, `commerce.webhooks.keep_calls_days`). The admin has no page for it, so query it:
 
 ```sql
 SELECT received_at, status, error, event_id, payment_id
@@ -177,9 +195,11 @@ If a payment doesn't update:
   in `.env` belongs to the other mode, or the method's **Sandbox** switch doesn't match the
   dashboard you're paying in. After editing `.env`, clear the config cache
   (`php artisan config:clear`).
-- **`failed`, amount**: Midtrans reported a different amount from the payment's, and the payment
-  stays unpaid. Check the transaction in the dashboard, then mark the order paid by hand if the
-  money arrived.
+- **`ignored` with a timeline note about the amount**: Midtrans reported a different amount or
+  currency from the payment's, and the payment stays unpaid. Check the transaction in the dashboard,
+  then mark the order paid by hand if the money arrived.
+- **`failed`, "made in Midtrans' sandbox mode"**: a notification for a test payment after the store
+  went live (or the reverse). Nothing to do.
 - **`ignored`, unknown reference**: the notification is for a transaction this store didn't create
   (another site on the same Midtrans account, or a dashboard test).
 - **No change after the customer paid**: wait for the notification or the scheduler's check (see
@@ -195,17 +215,24 @@ If a payment doesn't update:
 | --- | --- | --- |
 | `commerce-midtrans.server_key` | `env('MIDTRANS_SERVER_KEY')` | Production server key |
 | `commerce-midtrans.sandbox_server_key` | `env('MIDTRANS_SANDBOX_SERVER_KEY')` | Sandbox server key |
+| `commerce-midtrans.http.connect_timeout` / `.timeout` | `5` / `15` (`MIDTRANS_CONNECT_TIMEOUT`, `MIDTRANS_TIMEOUT`) | Seconds |
+| `commerce-midtrans.http.retries` | `2` (`MIDTRANS_RETRIES`) | Quick retries on no answer or a 5xx (not refunds) |
+| `commerce-midtrans.failover.threshold` | `3` (`MIDTRANS_FAILOVER_THRESHOLD`) | Failed pages within `window` (300 s) that take the method off checkout; `0` = never |
+| `commerce-midtrans.failover.cooldown` | `300` (`MIDTRANS_FAILOVER_COOLDOWN`) | Seconds off checkout |
 
 ## Testing your store
 
-The SDK calls go through `Sunrice\CommerceMidtrans\MidtransClient` (bound with `bindIf` to
-`MidtransSdkClient`). Bind your own in the container to test without the network:
+The calls go through `Sunrice\CommerceMidtrans\MidtransClient` (bound with `bindIf` to
+`MidtransHttpClient`, Laravel's HTTP client), so `Http::fake()` works, or bind your own in the
+container to test without the network:
 
 ```php
 app()->instance(MidtransClient::class, new FakeMidtransClient);
 ```
 
-This package's own tests do so (`tests/Feature/MidtransTest.php`). Run them with `composer test`,
+This package's own tests do both: `tests/Feature/MidtransTest.php` with a fake client,
+`tests/Feature/ProductionTest.php` with `Http::fake()` and Midtrans' documented payloads
+(`tests/Fixtures/midtrans`). Run them with `composer test`,
 `composer lint` and `composer analyse`.
 
 ## License

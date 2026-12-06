@@ -1,0 +1,13 @@
+{
+  "status_code": "200",
+  "status_message": "Success, refund request is approved",
+  "transaction_id": "513f1f01-c9da-474c-9fc9-d5c64364b709",
+  "gross_amount": "60000.00",
+  "currency": "IDR",
+  "payment_type": "gopay",
+  "transaction_time": "2026-12-06 10:00:00",
+  "transaction_status": "partial_refund",
+  "refund_chargeback_id": 120360,
+  "refund_amount": "20000.00",
+  "refund_key": ""
+}

@@ -6,6 +6,7 @@ namespace Sunrice\CommerceMidtrans;
 
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
@@ -99,7 +100,7 @@ class MidtransHttpClient implements MidtransClient
 
         if ($retry && ($tries = (int) ($config['retries'] ?? 2)) > 0) {
             $request = $request->retry($tries + 1, (int) ($config['retry_delay_ms'] ?? 300),
-                fn (\Throwable $e) => $e instanceof ConnectionException || ($e instanceof \Illuminate\Http\Client\RequestException && $e->response->serverError()),
+                fn (\Throwable $e) => $e instanceof ConnectionException || ($e instanceof RequestException && $e->response->serverError()),
                 throw: false);
         }
 
