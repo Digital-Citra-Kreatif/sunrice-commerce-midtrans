@@ -1,0 +1,8 @@
+{
+    "Not configured: add :key to .env. Until then checkout doesn't offer Midtrans.": "Belum dikonfigurasi: tambahkan :key ke .env. Sampai saat itu checkout tidak menawarkan Midtrans.",
+    "Configured (:mode), but Midtrans failed several times: checkout offers the other methods until :time.": "Sudah dikonfigurasi (:mode), tetapi Midtrans beberapa kali gagal: checkout menawarkan metode lain sampai :time.",
+    "Configured (:mode).": "Sudah dikonfigurasi (:mode).",
+    "live": "live",
+    "sandbox": "sandbox",
+    "Midtrans can't refund :type payments. Transfer the money back yourself and record it as a manual refund.": "Midtrans tidak bisa mengembalikan dana pembayaran :type. Transfer kembali uangnya sendiri, lalu catat sebagai pengembalian dana manual."
+}

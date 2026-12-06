@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.3.1 (2026-12-06)
+
+- The settings form's status line ("Not configured: add … to .env") and the refund refusal read in
+  Indonesian for staff whose panel language is Bahasa Indonesia (`resources/lang/id.json`).
+
 ## 0.3.0 (2026-12-06)
 
 Needs Sunrice Commerce 0.6 (`sunrice/commerce` `^0.6`, Sunrice 0.8). Update with

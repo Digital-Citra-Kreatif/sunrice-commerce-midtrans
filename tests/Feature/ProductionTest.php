@@ -212,7 +212,7 @@ it('says a bank transfer can\'t be refunded by Midtrans and leaves the money unt
     mtPost(mtNotification('notification-bank-transfer-settlement', $order->payments()->sole()->reference))->assertOk();
 
     expect(fn () => app(RecordRefund::class)->handle($order->fresh(), 10000, [], 'Damaged', false, Actor::system(), viaGateway: true))
-        ->toThrow(ValidationException::class, 'Midtrans can\'t refund bank transfer payments');
+        ->toThrow(ValidationException::class, 'Midtrans tidak bisa mengembalikan dana pembayaran bank transfer');
 
     expect($order->fresh()->refunded_total)->toBe(0);
     Http::assertNotSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/refund'));
@@ -281,4 +281,12 @@ it('reports "Not configured" until the key is set, and warns when switched on wi
 
     actingAsUserWith(['commerce.settings.payments']);
     expect(json_encode($this->get('/admin/commerce/settings/payments/midtrans')->assertOk()->viewData('page')))->toContain('Not configured');
+});
+
+it('says its status in the panel\'s language', function () {
+    config(['commerce-midtrans.sandbox_server_key' => null]);
+    app()->forgetScopedInstances();
+    app()->setLocale('id');
+
+    expect(app(PaymentManager::class)->get('midtrans')->statusLine())->toStartWith('Belum dikonfigurasi: tambahkan');
 });
