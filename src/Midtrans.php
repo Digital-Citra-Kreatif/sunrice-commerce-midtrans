@@ -6,13 +6,18 @@ namespace Sunrice\CommerceMidtrans;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Sunrice\Commerce\Orders\Models\Order;
+use Sunrice\Commerce\Orders\Models\Refund;
+use Sunrice\Commerce\Payments\Contracts\StartsCheckoutSession;
+use Sunrice\Commerce\Payments\Contracts\SupportsCancel;
+use Sunrice\Commerce\Payments\Contracts\SupportsRefunds;
 use Sunrice\Commerce\Payments\InvalidWebhook;
 use Sunrice\Commerce\Payments\Methods\GatewayMethod;
 use Sunrice\Commerce\Payments\Models\Payment;
+use Sunrice\Commerce\Payments\PaymentContext;
 use Sunrice\Commerce\Payments\PaymentResult;
+use Sunrice\Commerce\Payments\RefundResult;
 use Sunrice\Commerce\Payments\WebhookEvent;
 use Throwable;
 
@@ -20,10 +25,17 @@ use Throwable;
  * Midtrans Snap (redirect): cards, e-wallets, QRIS, virtual accounts and
  * more on Midtrans' payment page. Notifications are verified with
  * signature_key = SHA512(order_id + status_code + gross_amount + server
- * key). The server key comes from MIDTRANS_SERVER_KEY (or
- * MIDTRANS_SANDBOX_SERVER_KEY in sandbox mode).
+ * key) of the mode the payment was made in. The server key comes from
+ * MIDTRANS_SERVER_KEY (or MIDTRANS_SANDBOX_SERVER_KEY in sandbox mode).
+ *
+ * Safety nets on top of Commerce's (duplicates, out-of-order states, paid
+ * after cancellation): a notification for another mode, currency or
+ * amount is never recorded as paid; a payment page Commerce closes
+ * (cancelled, expired, another method chosen) is expired at Midtrans too
+ * (ClosePaymentPage); repeated failures take the method off checkout for a
+ * while (Outage).
  */
-class Midtrans extends GatewayMethod
+class Midtrans extends GatewayMethod implements StartsCheckoutSession, SupportsCancel, SupportsRefunds
 {
     public function __construct(protected MidtransClient $client) {}
 
@@ -44,10 +56,27 @@ class Midtrans extends GatewayMethod
 
     public function settingsSchema(): array
     {
-        return $this->gatewayFields([
+        $fields = $this->gatewayFields([
             'sandbox' => ['commerce-midtrans.sandbox_server_key' => 'MIDTRANS_SANDBOX_SERVER_KEY'],
             'live' => ['commerce-midtrans.server_key' => 'MIDTRANS_SERVER_KEY'],
         ]);
+        $fields[0]['instructions'] = $this->statusLine().' '.($fields[0]['instructions'] ?? '');
+
+        return $fields;
+    }
+
+    /** One sentence for the settings form and the health check: configured, which mode, down or not. */
+    public function statusLine(): string
+    {
+        $mode = $this->sandbox() ? __('sandbox') : __('live');
+        if (! $this->configured()) {
+            return __('Not configured: add :key to .env. Until then checkout doesn\'t offer Midtrans.', ['key' => $this->sandbox() ? 'MIDTRANS_SANDBOX_SERVER_KEY' : 'MIDTRANS_SERVER_KEY']);
+        }
+        if (($until = app(Outage::class)->until()) !== null) {
+            return __('Configured (:mode), but Midtrans failed several times: checkout offers the other methods until :time.', ['mode' => $mode, 'time' => commerce_date($until, 'j F Y H:i')]);
+        }
+
+        return __('Configured (:mode).', ['mode' => $mode]);
     }
 
     public function configured(): bool
@@ -55,14 +84,19 @@ class Midtrans extends GatewayMethod
         return $this->serverKey() !== '' && $this->client->installed();
     }
 
+    public function isAvailable(PaymentContext $ctx): bool
+    {
+        return parent::isAvailable($ctx) && ! app(Outage::class)->down();
+    }
+
     protected function currencies(): array
     {
         return ['IDR'];
     }
 
-    protected function serverKey(): string
+    protected function serverKey(?bool $sandbox = null): string
     {
-        return (string) config($this->sandbox() ? 'commerce-midtrans.sandbox_server_key' : 'commerce-midtrans.server_key');
+        return trim((string) config(($sandbox ?? $this->sandbox()) ? 'commerce-midtrans.sandbox_server_key' : 'commerce-midtrans.server_key'));
     }
 
     /** Midtrans takes whole rupiah. */
@@ -78,11 +112,20 @@ class Midtrans extends GatewayMethod
             'customer_details' => array_filter(['first_name' => $order->customer_name, 'email' => $order->email, 'phone' => $order->phone]),
             'callbacks' => ['finish' => commerce_url('commerce.order.payment-return', ['key' => $order->order_key])],
         ];
+        // Midtrans' clock is WIB; the offset makes the start time exact whatever the store's zone.
         if ($payment->expires_at !== null && $payment->expires_at->isFuture()) {
             $params['expiry'] = ['start_time' => now()->setTimezone('Asia/Jakarta')->format('Y-m-d H:i:s O'), 'unit' => 'minute',
                 'duration' => max(1, (int) now()->diffInMinutes($payment->expires_at))];
         }
-        $snap = $this->client->createTransaction($params, $this->serverKey(), ! $this->sandbox());
+        try {
+            $snap = $this->client->createTransaction($params, $this->serverKey(), ! $this->sandbox());
+        } catch (Throwable $e) {
+            app(Outage::class)->failed();
+            logger()->warning('Midtrans payment page failed', ['reference' => $reference, 'code' => $e->getCode(), 'error' => $e->getMessage()]);
+
+            throw $e;
+        }
+        app(Outage::class)->recovered();
 
         return ['url' => $snap['redirect_url'], 'meta' => ['snap_token' => $snap['token']]];
     }
@@ -95,13 +138,20 @@ class Midtrans extends GatewayMethod
         if ($key === '' || ! isset($data['order_id'], $data['transaction_status']) || ! hash_equals(hash('sha512', $signed), (string) ($data['signature_key'] ?? ''))) {
             throw new InvalidWebhook('Invalid Midtrans signature.');
         }
-        $result = $this->result($data, $this->paymentFor((string) $data['order_id']));
+        $payment = $this->paymentFor((string) $data['order_id']);
+        // Signed with this mode's key, but the payment was made in the other mode: never let a test payment pay a live order.
+        if ($payment !== null && isset($payment->meta['sandbox']) && (bool) $payment->meta['sandbox'] !== $this->sandbox()) {
+            throw new InvalidWebhook('The payment was made in Midtrans\' '.($payment->meta['sandbox'] ? 'sandbox' : 'live').' mode.');
+        }
+        $result = $this->result($data, $payment);
+        $id = (string) ($data['transaction_id'] ?? $data['order_id']);
         if ($result === null) {
-            throw new InvalidWebhook('The paid amount does not match the payment.');
+            // Noted on the order's timeline; answered 200 so Midtrans stops resending it. Staff decide.
+            return new WebhookEvent("{$id}:mismatch:".hash('crc32b', (string) ($data['gross_amount'] ?? '').($data['currency'] ?? '')), (string) $data['order_id'], PaymentResult::pending((string) $data['order_id']));
         }
         // One event per transaction status (and refunded total): the same notification twice is a duplicate.
-        $event = implode(':', array_filter([$data['transaction_id'] ?? $data['order_id'], $data['transaction_status'], $data['fraud_status'] ?? null,
-            $result->status === 'refunded' ? $this->refunded($data) : null], fn ($v) => $v !== null && $v !== ''));
+        $event = implode(':', array_filter([$id, $data['transaction_status'], $data['fraud_status'] ?? null,
+            in_array($data['transaction_status'], ['refund', 'partial_refund'], true) ? $this->refunded($data) : null], fn ($v) => $v !== null && $v !== ''));
 
         return new WebhookEvent($event, (string) $data['order_id'], $result);
     }
@@ -111,9 +161,10 @@ class Midtrans extends GatewayMethod
         if ($payment->reference === null) {
             return PaymentResult::pending();
         }
+        [$key, $production] = $this->credentials($payment);
         try {
-            $data = $this->client->status($payment->reference, $this->serverKey(), ! $this->sandbox());
-        } catch (Throwable $e) {
+            $data = $this->client->status($payment->reference, $key, $production);
+        } catch (MidtransException $e) {
             if ($e->getCode() === 404) {
                 return PaymentResult::pending($payment->reference); // the customer never chose a payment channel
             }
@@ -128,28 +179,21 @@ class Midtrans extends GatewayMethod
         if ($payment->reference === null) {
             return null;
         }
-
-        [$key, $production] = $this->checkoutCredentials($payment);
+        [$key, $production] = $this->credentials($payment);
         try {
             $data = $this->client->status($payment->reference, $key, $production);
-        } catch (Throwable $error) {
+        } catch (MidtransException $error) {
             if ($error->getCode() === 404) {
                 return null;
             }
 
             throw $error;
         }
-
         if (! isset($data['transaction_status'])) {
             throw new RuntimeException('Midtrans did not return a transaction status.');
         }
 
-        $result = $this->result($data, $payment);
-        if ($result === null) {
-            throw new RuntimeException('Midtrans returned an unexpected payment amount.');
-        }
-
-        return $result;
+        return $this->result($data, $payment) ?? throw new RuntimeException('Midtrans returned an unexpected payment amount.');
     }
 
     public function cancelCheckoutSession(Payment $payment): bool
@@ -158,39 +202,115 @@ class Midtrans extends GatewayMethod
         if (! is_string($token) || $token === '') {
             return false;
         }
+        [$key, $production] = $this->credentials($payment);
 
-        [$key, $production] = $this->checkoutCredentials($payment);
-        $host = $production ? 'https://app.midtrans.com' : 'https://app.sandbox.midtrans.com';
-        $response = Http::withBasicAuth($key, '')->asJson()->acceptJson()->timeout(10)
-            ->post($host.'/snap/v1/transactions/'.rawurlencode($token).'/cancel');
-
-        return ($response->successful() && filled($response->json('canceled_at')))
-            || in_array('token already canceled', (array) $response->json('error_messages'), true);
+        return $this->client->cancelSnap($token, $key, $production);
     }
 
-    /** @return array{string, bool} */
-    private function checkoutCredentials(Payment $payment): array
+    /**
+     * Closes the payment's page at Midtrans: a transaction the customer
+     * started is expired, a Snap page they never used is cancelled. Nothing
+     * to do when it's gone already; a settled transaction can't be expired
+     * (Commerce records a late payment as paid after cancellation).
+     */
+    public function cancel(Payment $payment): void
+    {
+        if ($payment->reference === null) {
+            return;
+        }
+        [$key, $production] = $this->credentials($payment);
+        try {
+            $this->client->expire($payment->reference, $key, $production);
+
+            return;
+        } catch (MidtransException $e) {
+            if ($e->getCode() !== 404) {
+                if ($e->unavailable()) {
+                    throw $e;   // the job tries again
+                }
+                logger()->info('Midtrans did not expire a transaction', ['reference' => $payment->reference, 'code' => $e->getCode(), 'error' => $e->getMessage()]);
+
+                return;
+            }
+        }
+        if (is_string($token = $payment->meta['snap_token'] ?? null) && $token !== '') {
+            $this->client->cancelSnap($token, $key, $production);
+        }
+    }
+
+    /**
+     * Refunds through Midtrans (cards, GoPay, ShopeePay, QRIS and other
+     * channels Midtrans can refund). Bank transfers and convenience stores
+     * can't be refunded by Midtrans: the refund fails with a clear message
+     * and staff refund it themselves, then record it as a manual refund.
+     */
+    public function refund(Payment $payment, int $amount, string $reason): RefundResult
+    {
+        if ($payment->reference === null) {
+            return new RefundResult(false, null, 'This payment has no Midtrans transaction.');
+        }
+        [$key, $production] = $this->credentials($payment);
+        $type = (string) ($payment->meta['last_result']['payment_type'] ?? '');
+        if ($type === '') {
+            try {
+                $type = (string) ($this->client->status($payment->reference, $key, $production)['payment_type'] ?? '');
+            } catch (MidtransException) {
+                // Let the refund call answer.
+            }
+        }
+        if (in_array($type, ['bank_transfer', 'echannel', 'cstore', 'permata'], true)) {
+            return new RefundResult(false, null, __('Midtrans can\'t refund :type payments. Transfer the money back yourself and record it as a manual refund.', ['type' => str_replace('_', ' ', $type)]));
+        }
+        // Stable for the same refund: a retry of it can't refund twice.
+        $refundKey = 'sr'.substr(hash('sha256', $payment->id.':'.$payment->refunded_amount.':'.$amount), 0, 30);
+        try {
+            $response = $this->client->refund($payment->reference, ['refund_key' => $refundKey, 'amount' => (int) $this->toGateway($amount), 'reason' => mb_substr($reason, 0, 255)], $key, $production);
+        } catch (MidtransException $e) {
+            logger()->warning('Midtrans refund refused', ['reference' => $payment->reference, 'code' => $e->getCode(), 'error' => $e->getMessage()]);
+
+            return new RefundResult(false, null, $e->unavailable() ? 'Midtrans could not be reached. Try the refund again in a few minutes.' : $e->getMessage());
+        }
+
+        return new RefundResult(true, (string) ($response['refund_key'] ?? $refundKey), null, Arr::except($response, ['signature_key']));
+    }
+
+    /**
+     * The server key and environment of the mode the payment was made in.
+     *
+     * @return array{string, bool}
+     */
+    protected function credentials(Payment $payment): array
     {
         $sandbox = (bool) ($payment->meta['sandbox'] ?? $this->sandbox());
-        $key = (string) config($sandbox ? 'commerce-midtrans.sandbox_server_key' : 'commerce-midtrans.server_key');
+        $key = $this->serverKey($sandbox);
         if ($key === '') {
-            throw new RuntimeException('Midtrans has no key for this payment environment.');
+            throw new RuntimeException('Midtrans has no key for this payment\'s mode ('.($sandbox ? 'MIDTRANS_SANDBOX_SERVER_KEY' : 'MIDTRANS_SERVER_KEY').').');
         }
 
         return [$key, ! $sandbox];
     }
 
     /**
-     * Maps a notification or status response (null: paid, but not the payment's amount).
+     * Maps a notification or status response (null: paid, but not the payment's amount or currency).
      *
      * @param  array<string, mixed>  $data
      */
     protected function result(array $data, ?Payment $payment): ?PaymentResult
     {
         $reference = (string) ($data['order_id'] ?? $payment?->reference);
-        $raw = Arr::except($data, ['signature_key']);
+        $raw = Arr::only($data, ['transaction_id', 'transaction_status', 'fraud_status', 'payment_type', 'gross_amount', 'currency', 'status_code',
+            'transaction_time', 'settlement_time', 'expiry_time', 'va_numbers', 'bank', 'store', 'issuer', 'acquirer', 'masked_card', 'card_type']);
         $at = $this->time($data['settlement_time'] ?? $data['transaction_time'] ?? null, 'Asia/Jakarta');
-        $paid = fn () => $this->paidResult($payment, (float) ($data['gross_amount'] ?? 0), $reference, $at, $raw);
+        $paid = function () use ($data, $payment, $reference, $at, $raw): ?PaymentResult {
+            $currency = strtoupper((string) ($data['currency'] ?? 'IDR'));
+            if ($payment !== null && $currency !== strtoupper((string) ($payment->currency ?: 'IDR'))) {
+                $this->noteMismatch($payment, $this->fromGateway((float) ($data['gross_amount'] ?? 0)), $reference.' '.$currency);
+
+                return null;
+            }
+
+            return $this->paidResult($payment, (float) ($data['gross_amount'] ?? 0), $reference, $at, $raw);
+        };
 
         return match ((string) ($data['transaction_status'] ?? '')) {
             'settlement' => $paid(),
@@ -201,9 +321,26 @@ class Midtrans extends GatewayMethod
             },
             'deny', 'cancel', 'failure' => PaymentResult::failed($reference, $raw),
             'expire' => new PaymentResult('expired', null, $reference, $at, $raw),
-            'refund', 'partial_refund' => PaymentResult::refunded(max(0, $this->fromGateway($this->refunded($data)) - (int) $payment?->refunded_amount), $reference),
+            'refund', 'partial_refund' => $this->refundResult($data, $payment, $reference),
             default => PaymentResult::pending($reference),
         };
+    }
+
+    /**
+     * A refund made in Midtrans' dashboard: what Midtrans refunded beyond what
+     * Commerce knows. While a refund staff started in Commerce is still on its
+     * way, its own notification is left to that refund (not counted twice).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function refundResult(array $data, ?Payment $payment, string $reference): PaymentResult
+    {
+        if ($payment !== null && Refund::query()->where('order_id', $payment->order_id)->where('method', 'gateway')->where('status', 'pending')->exists()) {
+            return PaymentResult::pending($reference);
+        }
+        $more = $this->fromGateway($this->refunded($data)) - (int) $payment?->refunded_amount;
+
+        return $more > 0 ? PaymentResult::refunded($more, $reference) : PaymentResult::pending($reference);
     }
 
     /**

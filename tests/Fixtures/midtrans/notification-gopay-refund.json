@@ -1,0 +1,19 @@
+{
+  "transaction_time": "2026-12-06 10:00:00",
+  "transaction_status": "partial_refund",
+  "transaction_id": "513f1f01-c9da-474c-9fc9-d5c64364b709",
+  "status_message": "midtrans payment notification",
+  "status_code": "200",
+  "signature_key": "",
+  "settlement_time": "2026-12-06 10:00:20",
+  "refunds": [
+    { "refund_chargeback_id": 120360, "refund_chargeback_uuid": "f7ab5ffb-ec88-4b9a-8b8f-a0c5c5b4d3a1", "refund_amount": "20000.00", "reason": "Returned item", "refund_key": "", "refund_method": "", "bank_confirmed_at": "", "created_at": "2026-12-06 12:00:00" }
+  ],
+  "refund_amount": "20000.00",
+  "payment_type": "gopay",
+  "order_id": "",
+  "merchant_id": "G141532850",
+  "gross_amount": "60000.00",
+  "fraud_status": "accept",
+  "currency": "IDR"
+}

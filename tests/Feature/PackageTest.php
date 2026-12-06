@@ -7,10 +7,9 @@ use Sunrice\Commerce\Commerce;
 use Sunrice\Commerce\Features\FeatureRegistry;
 use Sunrice\Commerce\Payments\Contracts\StartsCheckoutSession;
 use Sunrice\Commerce\Payments\PaymentRegistry;
-use Sunrice\CommerceMidtrans\CheckoutSessionMidtrans;
 use Sunrice\CommerceMidtrans\Midtrans;
 use Sunrice\CommerceMidtrans\MidtransClient;
-use Sunrice\CommerceMidtrans\MidtransSdkClient;
+use Sunrice\CommerceMidtrans\MidtransHttpClient;
 use Sunrice\CommerceMidtrans\MidtransServiceProvider;
 
 it('registers the midtrans module, off by default and needing payments', function () {
@@ -21,11 +20,10 @@ it('registers the midtrans module, off by default and needing payments', functio
         ->and(app(Commerce::class)->active('midtrans'))->toBeFalse();
 });
 
-it('registers the method under the key midtrans, with the SDK client', function () {
-    $method = interface_exists(StartsCheckoutSession::class) ? CheckoutSessionMidtrans::class : Midtrans::class;
-
-    expect(app(PaymentRegistry::class)->classes()['midtrans'] ?? null)->toBe($method)
-        ->and(app(MidtransClient::class))->toBeInstanceOf(MidtransSdkClient::class)
+it('registers the method under the key midtrans, with the HTTP client', function () {
+    expect(app(PaymentRegistry::class)->classes()['midtrans'] ?? null)->toBe(Midtrans::class)
+        ->and(new Midtrans(app(MidtransClient::class)))->toBeInstanceOf(StartsCheckoutSession::class)
+        ->and(app(MidtransClient::class))->toBeInstanceOf(MidtransHttpClient::class)
         ->and(app(MidtransClient::class)->installed())->toBeTrue();
 });
 
