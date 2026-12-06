@@ -80,9 +80,28 @@ function checkoutStore(): Variant
     return Variant::query()->where('sku', 'MUG')->firstOrFail();
 }
 
+/**
+ * Signs in on the site as a customer with this address (made on first use, verified): every
+ * order belongs to an account, so checkout needs one.
+ */
+function buyer(string $email = 'rina@example.com', string $name = 'Rina'): User
+{
+    $email = mb_strtolower($email);
+    $user = User::query()->where('email', $email)->first()
+        ?? User::query()->create(['name' => $name, 'email' => $email, 'password' => 'secret-pass', 'email_verified_at' => now()]);
+    auth('account')->setUser($user);
+
+    return $user;
+}
+
 /** Checkout input for a Bandung address with the flat rate. @return array<string, mixed> */
 function checkoutInput(array $overrides = []): array
 {
+    $email = mb_strtolower((string) ($overrides['email'] ?? 'rina@example.com'));
+    if (auth('account')->user()?->email !== $email) {
+        buyer($email, (string) ($overrides['name'] ?? 'Rina'));
+    }
+
     $method = ShippingMethod::query()->where('type', 'flat')->value('id');
 
     return array_replace_recursive([
