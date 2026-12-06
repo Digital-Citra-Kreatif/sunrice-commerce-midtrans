@@ -27,6 +27,12 @@ class ClosePaymentPage implements ShouldQueue
         return [30, 120, 600];
     }
 
+    /** Only this gateway's closed payments become jobs. */
+    public function shouldQueue(PaymentRecorded $event): bool
+    {
+        return $event->payment->method === Midtrans::key() && in_array($event->result->status, ['cancelled', 'expired'], true);
+    }
+
     public function handle(PaymentRecorded $event): void
     {
         $payment = $event->payment->fresh() ?? $event->payment;
