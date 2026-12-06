@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.3.2 (2026-12-06)
+
+- The **Sandbox (test mode)** switch shows on for a method that was never saved, as it runs; it
+  showed off, so saving the form unchanged switched the method to live.
+
 ## 0.3.1 (2026-12-06)
 
 - The settings form's status line ("Not configured: add … to .env") and the refund refusal read in

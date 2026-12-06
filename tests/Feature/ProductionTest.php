@@ -290,3 +290,13 @@ it('says its status in the panel\'s language', function () {
 
     expect(app(PaymentManager::class)->get('midtrans')->statusLine())->toStartWith('Belum dikonfigurasi: tambahkan');
 });
+
+it('shows the sandbox switch on for a method never saved, as it runs', function () {
+    app(StoreSettings::class)->saveSection('payments', ['methods' => []]);
+    app()->forgetScopedInstances();
+    actingAsUserWith(['commerce.settings.payments']);
+
+    $values = $this->get('/admin/commerce/settings/payments/midtrans')->assertOk()->viewData('page')['props']['form']['values'];
+
+    expect($values['sandbox'])->toBeTrue()->and(app(PaymentManager::class)->get('midtrans')->sandbox())->toBeTrue();
+});
