@@ -1,0 +1,36 @@
+name: Composer security audit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '27 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: composer-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, dom, intl, gd, zip, pdo_sqlite, bcmath
+          tools: composer:v2
+          coverage: none
+      - name: Resolve dependencies when no lockfile is committed
+        if: hashFiles('composer.lock') == ''
+        run: composer update --no-install --no-scripts --no-plugins --no-interaction --no-progress --no-audit
+      - name: Audit locked packages including development dependencies
+        run: composer audit --locked --no-plugins --no-scripts --no-interaction

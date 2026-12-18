@@ -249,9 +249,10 @@ it('fails over: while Snap keeps failing checkout offers the next method and say
     };
     expect($offered())->toBe(['midtrans', 'bank_transfer']);
 
+    // Retry the same checkout so a new guest cart cannot merge into the buyer's cart.
+    $cart = cartWith([[$this->mug, 1]]);
+    $input = checkoutInput(['payment_method' => 'midtrans']);
     foreach (range(1, 3) as $try) {
-        $cart = cartWith([[$this->mug, 1]]);
-        $input = checkoutInput(['payment_method' => 'midtrans']);
         $this->post('/checkout', [...$input, 'action' => 'place', 'totals_hash' => seenHash($cart, $input)])
             ->assertRedirect('/checkout')->assertSessionHas('commerce.error');
     }
