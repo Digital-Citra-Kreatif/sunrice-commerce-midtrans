@@ -22,13 +22,22 @@ concurrency:
   group: release
 
 jobs:
+  integration:
+    permissions:
+      contents: read
+    uses: Digital-Citra-Kreatif/sunrice/.github/workflows/plugin-integration.yml@4b6e7dcffbd5af83047eeaf7ad96bcdb0283f238
+    with:
+      version: ${{ inputs.version }}
+      commit: ${{ inputs.commit }}
+
   tag:
+    needs: integration
     name: tag v${{ inputs.version }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: main
           fetch-depth: 0
@@ -37,14 +46,14 @@ jobs:
       - name: Tag
         env:
           VERSION: ${{ inputs.version }}
-          COMMIT: ${{ inputs.commit }}
+          COMMIT: ${{ needs.integration.outputs.commit }}
         run: |
           set -euo pipefail
           if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "::error::\"${VERSION}\" isn't a version like 0.1.0 (without the v)."; exit 1
           fi
           tag="v${VERSION}"
-          if ! commit="$(git rev-parse --verify --quiet "${COMMIT:-origin/main}^{commit}")"; then
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || ! commit="$(git rev-parse --verify --quiet "${COMMIT}^{commit}")"; then
             echo "::error::There's no commit ${COMMIT} here."; exit 1
           fi
           if ! git merge-base --is-ancestor "${commit}" origin/main; then
