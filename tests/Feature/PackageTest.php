@@ -27,6 +27,18 @@ it('registers the method under the key midtrans, with the HTTP client', function
         ->and(app(MidtransClient::class)->installed())->toBeTrue();
 });
 
+it('reads the signature keys from .env in a store whose published config lacks them', function () {
+    config(['commerce-midtrans' => ['server_key' => 'Mid-server-published', 'sandbox_server_key' => null]]);
+    [$_SERVER['MIDTRANS_SIGNATURE_KEY'], $_SERVER['MIDTRANS_SANDBOX_SIGNATURE_KEY']] = ['live-signature', 'sandbox-signature'];
+    try {
+        (new MidtransServiceProvider(app()))->register();
+    } finally {
+        unset($_SERVER['MIDTRANS_SIGNATURE_KEY'], $_SERVER['MIDTRANS_SANDBOX_SIGNATURE_KEY']);
+    }
+
+    expect(config('commerce-midtrans'))->toMatchArray(['server_key' => 'Mid-server-published', 'signature_key' => 'live-signature', 'sandbox_signature_key' => 'sandbox-signature']);
+});
+
 it('reads its keys from config/commerce-midtrans.php, which can be published', function () {
     expect(config()->has('commerce-midtrans.server_key'))->toBeTrue()
         ->and(config()->has('commerce-midtrans.sandbox_server_key'))->toBeTrue()

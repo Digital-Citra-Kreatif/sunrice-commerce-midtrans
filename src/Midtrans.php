@@ -6,6 +6,7 @@ namespace Sunrice\CommerceMidtrans;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Cache;
 use RuntimeException;
 use Sunrice\Commerce\Orders\Models\Order;
 use Sunrice\Commerce\Orders\Models\Refund;
@@ -24,9 +25,11 @@ use Throwable;
 /**
  * Midtrans Snap (redirect): cards, e-wallets, QRIS, virtual accounts and
  * more on Midtrans' payment page. Notifications are verified with
- * signature_key = SHA512(order_id + status_code + gross_amount + server
- * key) of the mode the payment was made in. The server key comes from
- * MIDTRANS_SERVER_KEY (or MIDTRANS_SANDBOX_SERVER_KEY in sandbox mode).
+ * signature_key = SHA512(order_id + status_code + gross_amount + Signature
+ * Secret Key) of the current mode. That key comes from
+ * MIDTRANS_SIGNATURE_KEY (MIDTRANS_SANDBOX_SIGNATURE_KEY in sandbox mode);
+ * without it the server key is used, from MIDTRANS_SERVER_KEY
+ * (MIDTRANS_SANDBOX_SERVER_KEY), which also signs in to Midtrans' API.
  *
  * Safety nets on top of Commerce's (duplicates, out-of-order states, paid
  * after cancellation): a notification for another mode, currency or
@@ -101,6 +104,54 @@ class Midtrans extends GatewayMethod implements StartsCheckoutSession, SupportsC
         return trim((string) config(($sandbox ?? $this->sandbox()) ? 'commerce-midtrans.sandbox_server_key' : 'commerce-midtrans.server_key'));
     }
 
+    /** Whether the current mode has a signature key of its own (else notifications are checked with the server key). */
+    public function hasSignatureKey(): bool
+    {
+        return $this->ownSignatureKeys() !== [];
+    }
+
+    /** @return array<int, string> more than one while a key is replaced: Midtrans can still send what it signed with the old one */
+    protected function ownSignatureKeys(): array
+    {
+        $keys = config($this->sandbox() ? 'commerce-midtrans.sandbox_signature_key' : 'commerce-midtrans.signature_key');
+
+        return array_filter(array_map(trim(...), explode(',', is_string($keys) ? $keys : '')), filled(...));
+    }
+
+    /**
+     * Refuses a notification Midtrans didn't sign with one of this mode's keys.
+     *
+     * @param  array<mixed>  $data
+     */
+    protected function verify(array $data): void
+    {
+        foreach (['order_id', 'status_code', 'gross_amount', 'transaction_status', 'signature_key'] as $part) {
+            if (! is_string($data[$part] ?? null)) {
+                throw new InvalidWebhook("Not a Midtrans notification: {$part} is missing or not text.");
+            }
+        }
+        $signed = false;
+        foreach ($this->ownSignatureKeys() ?: array_filter([$this->serverKey()], filled(...)) as $key) {
+            // Every key is compared, also after a match: the time taken tells nothing.
+            $signed = hash_equals(hash('sha512', $data['order_id'].$data['status_code'].$data['gross_amount'].$key), $data['signature_key']) || $signed;
+        }
+        if (! $signed) {
+            $this->logRefusedSignature();
+
+            throw new InvalidWebhook('Invalid Midtrans signature.');
+        }
+    }
+
+    /** What to look at, once an hour per mode: anybody can send notifications. */
+    protected function logRefusedSignature(): void
+    {
+        $mode = $this->sandbox() ? 'SANDBOX_' : '';
+        if (Cache::add("commerce-midtrans:refused-signature:{$mode}", true, 3600)) {
+            logger()->warning("A Midtrans notification was refused: its signature doesn't match. Compare MIDTRANS_{$mode}SIGNATURE_KEY in .env (when empty, MIDTRANS_{$mode}SERVER_KEY is used) "
+                .'with the Signature Secret Key in Midtrans\' dashboard, Settings → Access Keys, and check that the method\'s Sandbox switch fits that dashboard. Logged at most once an hour.');
+        }
+    }
+
     /** Midtrans takes whole rupiah. */
     protected function toGateway(int $amount): float|int
     {
@@ -135,11 +186,7 @@ class Midtrans extends GatewayMethod implements StartsCheckoutSession, SupportsC
     public function parseWebhook(Request $request): WebhookEvent
     {
         $data = (array) $request->json()->all();
-        $key = $this->serverKey();
-        $signed = (string) ($data['order_id'] ?? '').($data['status_code'] ?? '').($data['gross_amount'] ?? '').$key;
-        if ($key === '' || ! isset($data['order_id'], $data['transaction_status']) || ! hash_equals(hash('sha512', $signed), (string) ($data['signature_key'] ?? ''))) {
-            throw new InvalidWebhook('Invalid Midtrans signature.');
-        }
+        $this->verify($data);
         $payment = $this->paymentFor((string) $data['order_id']);
         // Signed with this mode's key, but the payment was made in the other mode: never let a test payment pay a live order.
         if ($payment !== null && isset($payment->meta['sandbox']) && (bool) $payment->meta['sandbox'] !== $this->sandbox()) {
@@ -226,7 +273,10 @@ class Midtrans extends GatewayMethod implements StartsCheckoutSession, SupportsC
 
             return;
         } catch (MidtransException $e) {
-            if ($e->getCode() !== 404) {
+            if (in_array($e->getCode(), [401, 403], true)) {
+                // The key has ended, or lacks "Expire transaction". It may still cancel the page below.
+                logger()->warning('Midtrans refused the server key for expiring a transaction: check its permissions and expiry date', ['reference' => $payment->reference, 'code' => $e->getCode()]);
+            } elseif ($e->getCode() !== 404) {
                 if ($e->unavailable()) {
                     throw $e;   // the job tries again
                 }

@@ -15,6 +15,9 @@ checklist): [docs/setup.md](docs/setup.md).**
 
 - [Install](#install)
 - [Keys](#keys)
+  - [The signature key](#the-signature-key)
+  - [Permissions of the server key](#permissions-of-the-server-key)
+  - [Replacing a key](#replacing-a-key)
 - [The notification URL](#the-notification-url)
 - [Switching it on](#switching-it-on)
 - [Sandbox](#sandbox)
@@ -45,7 +48,8 @@ payment method to commerce.
 
 ## Keys
 
-The package needs only the **Server Key**: Snap runs as a redirect, so the client key is not used.
+The package needs the **Server Key**, and the **Signature Secret Key** once the two differ. Snap runs
+as a redirect, so the client key is not used.
 Copy it from the Midtrans dashboard ([dashboard.sandbox.midtrans.com](https://dashboard.sandbox.midtrans.com)
 for sandbox, [dashboard.midtrans.com](https://dashboard.midtrans.com) for production), Settings →
 Access Keys, into `.env`:
@@ -55,13 +59,69 @@ MIDTRANS_SANDBOX_SERVER_KEY=SB-Mid-server-…
 MIDTRANS_SERVER_KEY=Mid-server-…
 ```
 
-Keys stay in `.env`, never in the store settings. The settings form shows only whether each key is
-set.
+Keys stay in `.env`, never in the store settings. The settings form shows only whether each server key
+is set. After editing `.env`, run `php artisan config:cache` (`config:clear` if you don't cache it).
 
 > The dashboard menu paths here (Settings → Access Keys, Settings → Payment → Notification URL)
 > come from the original commerce implementation and were not checked against Midtrans' live
 > dashboard or documentation. If a menu has moved, look for "Access Keys" and "Notification URL" in the
 > dashboard's settings, and see [docs.midtrans.com](https://docs.midtrans.com).
+
+### The signature key
+
+Since 28 October 2026 Midtrans signs its notifications with a key of their own, the **Signature Secret
+Key** ([Access Keys](https://docs.midtrans.com/docs/access-keys)). Copy it from the same page:
+
+```dotenv
+MIDTRANS_SANDBOX_SIGNATURE_KEY=…
+MIDTRANS_SIGNATURE_KEY=…
+```
+
+Left empty, notifications are checked with the server key of the same mode. That is right for an
+account from before that date, whose two keys start out the same, until it uses a new server key or
+regenerates the signature key. An account whose two keys differ must set it. Once it is set, the server
+key no longer counts for notifications. The health check "Midtrans payments" says which of the two is
+used.
+
+### Permissions of the server key
+
+A server key can have limited permissions and an end date. The package needs these:
+
+| Permission | Level | For |
+| --- | --- | --- |
+| Snap Checkout | Write | Opening the payment page, and cancelling one that wasn't used |
+| Core API | Read | Asking for a payment's status |
+| Expire transaction | Write | Closing the payment of a cancelled or expired order |
+| Refund transaction | Write | Refunds from the store's admin |
+
+Payment Link, Invoicing and Subscriptions can stay at None. The levels follow Midtrans' description of
+the permissions and were not tried with a limited key; Midtrans doesn't say whether cancelling an
+unused page also needs **Cancel transaction**. Try a limited key in sandbox first: a payment, a
+cancelled order and a refund. Midtrans answers `403` when a permission is missing, which the log shows
+as a failed call. A key with an end date stops working after that date, and nothing in the store warns
+beforehand: note the date, or choose **No expiry**.
+
+### Replacing a key
+
+**The server key**, without missing a notification:
+
+1. Set the signature key first, if it is empty: copy the current Signature Secret Key into
+   `MIDTRANS_SIGNATURE_KEY` and rebuild the config cache. The health check now says "the signature key".
+2. Generate the new server key, put it in `MIDTRANS_SERVER_KEY` and rebuild the config cache.
+3. Open a payment page to try it, then revoke the old key in the dashboard.
+
+**The signature key**: notifications signed with the old key still arrive for a while, mostly ones
+Midtrans sends again. Accept both meanwhile, with a comma between:
+
+1. Make sure the current key is in `MIDTRANS_SIGNATURE_KEY`, also when it is the same as the server key.
+2. Click **Regenerate**, and at once add the new key: `MIDTRANS_SIGNATURE_KEY=new,old`. Rebuild the
+   config cache. A notification that came in between was refused; Midtrans sends it again after about
+   2 and 10 minutes, and [the scheduler](#the-scheduler) asks for the status before an order expires.
+3. Remove the old key after a day: Midtrans repeats a notification for some hours at most.
+
+In sandbox the same goes for `MIDTRANS_SANDBOX_SIGNATURE_KEY` and `MIDTRANS_SANDBOX_SERVER_KEY`. If
+the config is cached, also restart the queue workers (`php artisan queue:restart`) after a new server
+key: a running worker keeps the old one.
 
 ## The notification URL
 
@@ -88,7 +148,8 @@ current mode is set.
 ## Sandbox
 
 **Sandbox (test mode)** is on until you switch it off. On, the method uses
-`MIDTRANS_SANDBOX_SERVER_KEY` and Midtrans' sandbox; off, `MIDTRANS_SERVER_KEY` and production.
+`MIDTRANS_SANDBOX_SERVER_KEY` and Midtrans' sandbox; off, `MIDTRANS_SERVER_KEY` and production. The
+[signature key](#the-signature-key) follows the same switch.
 The switch's help text names which keys are set and shows the notification URL. Each payment
 remembers whether it was made in sandbox (`meta.sandbox`).
 
@@ -103,7 +164,8 @@ the production key and notification URL are in place.
   and Snap token are stored on the payment. Paying again with the same method reuses the page; the
   order page and the "order received" email link to it while the payment is pending.
 - Notifications are verified with `signature_key` = SHA-512 of `order_id`, `status_code`,
-  `gross_amount` and the server key of the payment's own mode. A bad signature, or a notification
+  `gross_amount` and the [signature key](#the-signature-key) of the current mode (the server key when
+  none is set). A bad signature, a missing part, or a notification
   for a payment made in the other mode (a sandbox payment after going live), answers `400` (logged
   `failed`).
 - A signed notification whose amount or currency isn't the payment's (under- or overpaid) is never
@@ -191,10 +253,16 @@ If a payment doesn't update:
   the dashboard for the mode you're paying in (test and live are separate), that it is reachable
   from the internet, and that the Payments and Midtrans modules are on (a module that's off answers
   `404`).
-- **`failed`, signature**: the server key (`MIDTRANS_SANDBOX_SERVER_KEY` or `MIDTRANS_SERVER_KEY`)
-  in `.env` belongs to the other mode, or the method's **Sandbox** switch doesn't match the
-  dashboard you're paying in. After editing `.env`, clear the config cache
+- **`failed`, signature**: the key notifications are checked with isn't the Signature Secret Key in the
+  dashboard. The server key was replaced or the signature key regenerated and
+  `MIDTRANS_SIGNATURE_KEY` (`MIDTRANS_SANDBOX_SIGNATURE_KEY`) wasn't set, a key belongs to the other
+  mode, or the method's **Sandbox** switch doesn't match the dashboard you're paying in. The log says
+  this too, at most once an hour. After editing `.env`, clear the config cache
   (`php artisan config:clear`).
+- **`failed`, "Not a Midtrans notification"**: a part that every notification has is missing. Someone
+  else called the URL. Nothing to do.
+- **`403` in the log**: the server key lacks a permission, see
+  [Permissions of the server key](#permissions-of-the-server-key).
 - **`ignored` with a timeline note about the amount**: Midtrans reported a different amount or
   currency from the payment's, and the payment stays unpaid. Check the transaction in the dashboard,
   then mark the order paid by hand if the money arrived.
@@ -215,6 +283,8 @@ If a payment doesn't update:
 | --- | --- | --- |
 | `commerce-midtrans.server_key` | `env('MIDTRANS_SERVER_KEY')` | Production server key |
 | `commerce-midtrans.sandbox_server_key` | `env('MIDTRANS_SANDBOX_SERVER_KEY')` | Sandbox server key |
+| `commerce-midtrans.signature_key` | `env('MIDTRANS_SIGNATURE_KEY')` | Production signature key, several with a comma between; empty = the server key |
+| `commerce-midtrans.sandbox_signature_key` | `env('MIDTRANS_SANDBOX_SIGNATURE_KEY')` | Sandbox signature key, the same way |
 | `commerce-midtrans.http.connect_timeout` / `.timeout` | `5` / `15` (`MIDTRANS_CONNECT_TIMEOUT`, `MIDTRANS_TIMEOUT`) | Seconds |
 | `commerce-midtrans.http.retries` | `2` (`MIDTRANS_RETRIES`) | Quick retries on no answer or a 5xx (not refunds) |
 | `commerce-midtrans.failover.threshold` | `3` (`MIDTRANS_FAILOVER_THRESHOLD`) | Failed pages within `window` (300 s) that take the method off checkout; `0` = never |
@@ -232,7 +302,7 @@ app()->instance(MidtransClient::class, new FakeMidtransClient);
 
 This package's own tests do both: `tests/Feature/MidtransTest.php` with a fake client,
 `tests/Feature/ProductionTest.php` with `Http::fake()` and Midtrans' documented payloads
-(`tests/Fixtures/midtrans`). Run them with `composer test`,
+(`tests/Fixtures/midtrans`), `tests/Feature/SignatureKeyTest.php` for the signature keys. Run them with `composer test`,
 `composer lint` and `composer analyse`.
 
 ## License
