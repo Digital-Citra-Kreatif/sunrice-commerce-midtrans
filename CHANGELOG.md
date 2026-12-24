@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.3.3 (2026-12-24)
+
+Update with `composer update sunrice/commerce-midtrans`. Nothing to set for a store whose server key
+and signature key are still the same, and no change to a published config file.
+
+- **Signature Secret Key**: since 28 October 2026 Midtrans signs notifications with its own key instead
+  of the server key. Set `MIDTRANS_SIGNATURE_KEY` and `MIDTRANS_SANDBOX_SIGNATURE_KEY` before you use
+  a new server key or regenerate the signature key; two with a comma between while one is replaced.
+  Empty: the server key, as before. README: [Replacing a key](README.md#replacing-a-key).
+- A notification with a missing or non-text part is refused with `400`; some gave a `500`.
+- The health check "Midtrans payments" says whether notifications are checked with the signature key or
+  the server key. A refused signature logs what to look at, at most once an hour per mode.
+- A server key that has ended or may not expire transactions no longer keeps an unused payment page
+  open: the page is still cancelled, and the log has a warning instead of an info line.
+- README: the permissions a limited server key needs.
+
 ## 0.3.2 (2026-12-06)
 
 - The **Sandbox (test mode)** switch shows on for a method that was never saved, as it runs; it

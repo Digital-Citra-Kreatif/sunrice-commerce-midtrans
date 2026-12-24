@@ -23,7 +23,11 @@ configured**.
 
    ```dotenv
    MIDTRANS_SANDBOX_SERVER_KEY=SB-Mid-server-…
+   MIDTRANS_SANDBOX_SIGNATURE_KEY=…
    ```
+
+   The second is the **Signature Secret Key** on the same page. It may stay empty while it is the same
+   as the server key (README: [The signature key](../README.md#the-signature-key)).
 
 4. `php artisan config:cache`.
 
@@ -70,14 +74,17 @@ Every notification is logged in `commerce_webhook_calls` (see the README's Troub
 ## 6. Go-live checklist
 
 - [ ] Midtrans account activated for production, the payment channels you want enabled.
-- [ ] `MIDTRANS_SERVER_KEY=Mid-server-…` (production) in `.env`, then `php artisan config:cache`.
+- [ ] `MIDTRANS_SERVER_KEY=Mid-server-…` and `MIDTRANS_SIGNATURE_KEY=…` (production) in `.env`, then
+      `php artisan config:cache`. With a limited server key: its
+      [permissions](../README.md#permissions-of-the-server-key) and end date.
 - [ ] Live dashboard → Settings → Payment → Notification URL = `https://<your-store>/commerce/webhooks/midtrans`.
 - [ ] Settings → Store → Payments → Midtrans: **Sandbox off**. The help text says "Configured (live)".
 - [ ] The scheduler runs (`* * * * * php artisan schedule:run`): it asks Midtrans about payments
       whose notification was lost before their order expires.
 - [ ] The queue worker runs: closing a cancelled payment's Midtrans page is a queued job.
 - [ ] One real small payment and its refund, end to end.
-- [ ] Health card / `php artisan commerce:doctor`: "Midtrans payments: Live".
+- [ ] Health card / `php artisan commerce:doctor`: "Midtrans payments: Live", with the key that notifications
+      are checked with.
 
 Payments made in sandbox stay sandbox payments: after the switch, a sandbox notification for them
 is refused (a test payment can never pay a live order).

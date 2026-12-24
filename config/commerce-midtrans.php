@@ -7,16 +7,21 @@ declare(strict_types=1);
 | Midtrans
 |--------------------------------------------------------------------------
 |
-| Server keys for the Midtrans method (module `midtrans`). Secrets stay in
+| Keys for the Midtrans method (module `midtrans`). Secrets stay in
 | .env, never in the store settings. The method's "Sandbox" switch in
-| Settings → Store → Payments picks the sandbox key. Without the key of
-| the current mode the method is hidden at checkout.
+| Settings → Store → Payments picks the sandbox keys. Without the server
+| key of the current mode the method is hidden at checkout.
 |
 */
 
 return [
     'server_key' => env('MIDTRANS_SERVER_KEY'),
     'sandbox_server_key' => env('MIDTRANS_SANDBOX_SERVER_KEY'),
+
+    // The Signature Secret Key, which Midtrans signs its notifications with. Two with a comma between while one
+    // is replaced. Empty: the server key, right for as long as the two are the same in Midtrans' dashboard.
+    'signature_key' => env('MIDTRANS_SIGNATURE_KEY'),
+    'sandbox_signature_key' => env('MIDTRANS_SANDBOX_SIGNATURE_KEY'),
 
     // Calls to Midtrans: seconds to connect and to answer, and quick retries when it doesn't answer or fails (5xx).
     'http' => [
