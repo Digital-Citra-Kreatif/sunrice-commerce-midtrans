@@ -40,8 +40,6 @@ Notification URL"):
 https://<your-store>/commerce/webhooks/midtrans
 ```
 
-For Furnishop staging: `https://furnishop.stag.demo-ku.com/commerce/webhooks/midtrans`.
-
 Leave **Finish / Unfinish / Error Redirect URL** empty: each transaction sends the shopper back to
 `/order/{key}/payment/return` itself. The live dashboard has its own Notification URL: set the same
 address there before going live.
