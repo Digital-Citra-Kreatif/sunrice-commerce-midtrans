@@ -59,34 +59,37 @@ class Midtrans extends GatewayMethod implements StartsCheckoutSession, SupportsC
 
     public function settingsSchema(): array
     {
-        $fields = $this->gatewayFields([
-            'sandbox' => ['commerce-midtrans.sandbox_server_key' => 'MIDTRANS_SANDBOX_SERVER_KEY'],
-            'live' => ['commerce-midtrans.server_key' => 'MIDTRANS_SERVER_KEY'],
-        ]);
-        $fields[0]['instructions'] = $this->statusLine().' '.($fields[0]['instructions'] ?? '');
+        $fields = $this->gatewayFields(['sandbox' => [], 'live' => []]);
+        // For staff: the names of the keys and the webhook address are in docs/setup.md.
+        $fields[0]['instructions'] = $this->statusLine().' '.__('On: payments are only tests and no money is charged. Off: customers pay real money.');
         // The method runs in sandbox until it is switched off: the form must show that, not an "off" switch.
         $fields[0]['config'] = [...(array) ($fields[0]['config'] ?? []), 'default' => true];
 
         return $fields;
     }
 
-    /** One sentence for the settings form and the health check: configured, which mode, down or not. */
+    /** What the settings form says about the connection, in words for staff: connected or not, for tests or real payments, failing or not. */
     public function statusLine(): string
     {
-        $mode = $this->sandbox() ? __('sandbox') : __('live');
         if (! $this->configured()) {
-            return __('Not configured: add :key to .env. Until then checkout doesn\'t offer Midtrans.', ['key' => $this->sandbox() ? 'MIDTRANS_SANDBOX_SERVER_KEY' : 'MIDTRANS_SERVER_KEY']);
+            return $this->sandbox()
+                ? __('Midtrans isn\'t connected in test mode yet, so checkout doesn\'t offer it. Ask your developer to add the Midtrans test keys.')
+                : __('Midtrans isn\'t connected for real payments yet, so checkout doesn\'t offer it. Ask your developer to add the live Midtrans keys.');
         }
         if (($until = app(Outage::class)->until()) !== null) {
-            return __('Configured (:mode), but Midtrans failed several times: checkout offers the other methods until :time.', ['mode' => $mode, 'time' => commerce_date($until, 'j F Y H:i')]);
+            return __('Midtrans failed several times, so checkout offers the other payment methods until :time.', ['time' => commerce_date($until, 'j F Y H:i')]);
+        }
+        if (! $this->sandbox()) {
+            return __('Midtrans is connected for real payments.');
         }
 
-        return __('Configured (:mode).', ['mode' => $mode]);
+        return __('Midtrans is connected in test mode.').($this->configured(false) ? '' : ' '.__('Real payments aren\'t connected yet: ask your developer to add the live Midtrans keys before you switch this off.'));
     }
 
-    public function configured(): bool
+    /** The keys of a mode (null: the current one) are set. */
+    public function configured(?bool $sandbox = null): bool
     {
-        return $this->serverKey() !== '' && $this->client->installed();
+        return $this->serverKey($sandbox) !== '' && $this->client->installed();
     }
 
     public function isAvailable(PaymentContext $ctx): bool

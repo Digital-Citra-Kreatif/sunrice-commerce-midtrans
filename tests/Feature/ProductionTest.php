@@ -262,7 +262,8 @@ it('fails over: while Snap keeps failing checkout offers the next method and say
 
     expect($offered())->toBe(['bank_transfer'])
         ->and(Order::query()->where('type', 'order')->count())->toBe(0)
-        ->and(app(MidtransHealthCheck::class)->run()->status)->toBe('warning');
+        ->and(app(MidtransHealthCheck::class)->run()->status)->toBe('warning')
+        ->and(app(PaymentManager::class)->get('midtrans')->statusLine())->toStartWith('Midtrans beberapa kali gagal, jadi checkout menawarkan metode pembayaran lain sampai ');
     Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context = []) => ! str_contains($message.json_encode($context), MT_KEY));
 
     $this->travel(6)->minutes();
@@ -279,17 +280,40 @@ it('reports "Not configured" until the key is set, and warns when switched on wi
     app()->forgetScopedInstances();
     expect(app(MidtransHealthCheck::class)->run())->toMatchObject(['status' => 'warning'])
         ->and(array_keys(app(PaymentManager::class)->available(new PaymentContext(60000))))->not->toContain('midtrans');
-
-    actingAsUserWith(['commerce.settings.payments']);
-    expect(json_encode($this->get('/admin/commerce/settings/payments/midtrans')->assertOk()->viewData('page')))->toContain('Not configured');
 });
 
-it('says its status in the panel\'s language', function () {
-    config(['commerce-midtrans.sandbox_server_key' => null]);
+it('says on the form whether Midtrans is connected, in the panel\'s language and without server variables, keys or the webhook address', function (string $locale, bool $sandbox, ?string $test, ?string $live, string $says) {
+    config(['commerce-midtrans.sandbox_server_key' => $test, 'commerce-midtrans.server_key' => $live, 'sunrice-admin.locale' => $locale]);
+    app(StoreSettings::class)->saveSection('payments', ['methods' => ['midtrans' => ['active' => true, 'sandbox' => $sandbox]]]);
     app()->forgetScopedInstances();
-    app()->setLocale('id');
+    actingAsUserWith(['commerce.settings.payments']);
 
-    expect(app(PaymentManager::class)->get('midtrans')->statusLine())->toStartWith('Belum dikonfigurasi: tambahkan');
+    $form = $this->get('/admin/commerce/settings/payments/midtrans')->assertOk()->viewData('page')['props']['form'];
+    $help = collect($form['fields'])->firstWhere('handle', 'sandbox')['instructions'];
+    $switch = $locale === 'id' ? 'Aktif: pembayaran hanya uji coba dan tidak ada uang yang ditagih. Nonaktif: pelanggan membayar dengan uang sungguhan.'
+        : 'On: payments are only tests and no money is charged. Off: customers pay real money.';
+
+    expect($help)->toBe("{$says} {$switch}")
+        ->and(json_encode($form))->not->toContain('MIDTRANS_', '.env', 'webhooks', 'key-of-');
+})->with([
+    'nothing set' => ['en', true, null, null, 'Midtrans isn\'t connected in test mode yet, so checkout doesn\'t offer it. Ask your developer to add the Midtrans test keys.'],
+    'test only' => ['en', true, 'key-of-test', null, 'Midtrans is connected in test mode. Real payments aren\'t connected yet: ask your developer to add the live Midtrans keys before you switch this off.'],
+    'both, in test mode' => ['en', true, 'key-of-test', 'key-of-live', 'Midtrans is connected in test mode.'],
+    'live without its keys' => ['en', false, 'key-of-test', null, 'Midtrans isn\'t connected for real payments yet, so checkout doesn\'t offer it. Ask your developer to add the live Midtrans keys.'],
+    'live' => ['en', false, null, 'key-of-live', 'Midtrans is connected for real payments.'],
+    'nothing set, Indonesian' => ['id', true, null, null, 'Midtrans belum terhubung dalam mode uji, jadi belum muncul di checkout. Minta developer Anda memasang kunci uji Midtrans.'],
+    'test only, Indonesian' => ['id', true, 'key-of-test', null, 'Midtrans sudah terhubung dalam mode uji. Pembayaran sungguhan belum terhubung: minta developer Anda memasang kunci live Midtrans sebelum mode ini dinonaktifkan.'],
+    'live, Indonesian' => ['id', false, null, 'key-of-live', 'Midtrans sudah terhubung untuk pembayaran sungguhan.'],
+]);
+
+it('describes itself in Features in the panel\'s language, without server variables', function () {
+    config(['sunrice-admin.locale' => 'id']);
+    actingAsUserWith(['commerce.settings.features']);
+
+    $groups = $this->get('/admin/commerce/settings/features')->assertOk()->viewData('page')['props']['groups'];
+
+    expect(collect($groups)->pluck('features')->flatten(1)->firstWhere('key', 'midtrans')['description'])
+        ->toBe('Pelanggan membayar dengan kartu, e-wallet, QRIS, atau virtual account di halaman pembayaran Midtrans. Butuh akun Midtrans.');
 });
 
 it('shows the sandbox switch on for a method never saved, as it runs', function () {

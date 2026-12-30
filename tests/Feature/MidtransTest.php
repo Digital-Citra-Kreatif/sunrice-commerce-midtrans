@@ -262,14 +262,8 @@ it('keeps a deposit order open when the balance transaction expires', function (
     expect([$order->status, $order->payment_status, $balance->fresh()->status])->toBe(['processing', 'partially_paid', 'expired']);
 })->skip(! property_exists(CalculationState::class, 'deposit'), 'Deposits need Sunrice Commerce 0.3.');
 
-it('shows which keys are set in its settings, never the keys', function () {
+it('leaves checkout when it is switched to live without its key', function () {
     actingAsUserWith(['commerce.settings.payments']);
-    $response = $this->get('/admin/commerce/settings/payments/midtrans')->assertOk();
-    $page = json_encode($response->viewData('page'));
-
-    expect($page)->toContain('MIDTRANS_SANDBOX_SERVER_KEY (set)')->toContain('MIDTRANS_SERVER_KEY (missing)')
-        ->toContain('commerce\/webhooks\/midtrans')->not->toContain('SB-Mid-server-test');
-
     $this->put('/admin/commerce/settings/payments/midtrans', ['values' => ['active' => true, 'sandbox' => false]])->assertRedirect('/admin/commerce/settings/payments');
     app()->forgetScopedInstances();
     expect(app(StoreSettings::class)->get('payments.methods.midtrans.sandbox'))->toBeFalse()

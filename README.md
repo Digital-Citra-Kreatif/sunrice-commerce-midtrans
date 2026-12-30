@@ -59,8 +59,8 @@ MIDTRANS_SANDBOX_SERVER_KEY=SB-Mid-server-…
 MIDTRANS_SERVER_KEY=Mid-server-…
 ```
 
-Keys stay in `.env`, never in the store settings. The settings form shows only whether each server key
-is set. After editing `.env`, run `php artisan config:cache` (`config:clear` if you don't cache it).
+Keys stay in `.env`, never in the store settings. The settings form says only whether
+Midtrans is connected. After editing `.env`, run `php artisan config:cache` (`config:clear` if you don't cache it).
 
 > The dashboard menu paths here (Settings → Access Keys, Settings → Payment → Notification URL)
 > come from the original commerce implementation and were not checked against Midtrans' live
@@ -150,8 +150,8 @@ current mode is set.
 **Sandbox (test mode)** is on until you switch it off. On, the method uses
 `MIDTRANS_SANDBOX_SERVER_KEY` and Midtrans' sandbox; off, `MIDTRANS_SERVER_KEY` and production. The
 [signature key](#the-signature-key) follows the same switch.
-The switch's help text names which keys are set and shows the notification URL. Each payment
-remembers whether it was made in sandbox (`meta.sandbox`).
+The switch's help text says whether Midtrans is connected in the saved mode, and whether real payments
+still need their key. Each payment remembers whether it was made in sandbox (`meta.sandbox`).
 
 Pay in sandbox with Midtrans' test cards and simulators, then switch the method to production when
 the production key and notification URL are in place.

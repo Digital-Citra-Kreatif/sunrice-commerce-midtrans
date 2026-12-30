@@ -49,7 +49,7 @@ address there before going live.
 1. Admin → Settings → Store → **Features**: turn on **Midtrans** (group Payments).
 2. Settings → Store → **Payments → Midtrans**: switch it on, keep **Sandbox (test mode)** on, set the
    title and the instructions (Indonesian and English). The help text under the switch says
-   "Configured (sandbox)" and which keys are set (never their values).
+   "Midtrans is connected in test mode."
 3. Settings → Store → Payments: drag the methods into the order shoppers should see them. Put
    Midtrans first and Xendit second for "Midtrans primary, Xendit backup" (see Failover).
 
@@ -76,7 +76,8 @@ Every notification is logged in `commerce_webhook_calls` (see the README's Troub
       `php artisan config:cache`. With a limited server key: its
       [permissions](../README.md#permissions-of-the-server-key) and end date.
 - [ ] Live dashboard → Settings → Payment → Notification URL = `https://<your-store>/commerce/webhooks/midtrans`.
-- [ ] Settings → Store → Payments → Midtrans: **Sandbox off**. The help text says "Configured (live)".
+- [ ] Settings → Store → Payments → Midtrans: **Sandbox off**. The help text says
+      "Midtrans is connected for real payments."
 - [ ] The scheduler runs (`* * * * * php artisan schedule:run`): it asks Midtrans about payments
       whose notification was lost before their order expires.
 - [ ] The queue worker runs: closing a cancelled payment's Midtrans page is a queued job.

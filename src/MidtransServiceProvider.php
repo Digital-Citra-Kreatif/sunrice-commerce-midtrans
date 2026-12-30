@@ -32,9 +32,9 @@ class MidtransServiceProvider extends PackageServiceProvider
 
     public function packageBooted(): void
     {
-        // The settings form's status line and refund messages in the panel's language (Indonesian ships).
+        // The settings form's status line, the Features line and refund messages in the panel's language (Indonesian ships).
         $this->loadJsonTranslationsFrom(__DIR__.'/../resources/lang');
-        Commerce::registerFeature(new Feature('midtrans', 'payments', 'Midtrans', 'Cards, e-wallets, QRIS and virtual accounts on Midtrans Snap. Needs MIDTRANS_SERVER_KEY.',
+        Commerce::registerFeature(new Feature('midtrans', 'payments', 'Midtrans', 'Customers pay by card, e-wallet, QRIS or virtual account on Midtrans\' payment page. Needs a Midtrans account.',
             ['payments'], ['shop', 'quote'], default: false));
         Commerce::registerPaymentMethod(Midtrans::class);
         Commerce::registerHealthCheck(MidtransHealthCheck::class);
