@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The settings form says in plain words whether Midtrans is connected**, for tests or for real
+  payments, what the Sandbox switch does, and when real payments still need their keys before it is
+  switched off. The names of the keys and the notification address are in [docs/setup.md](docs/setup.md).
+- The Midtrans line in Features says what customers can pay with, also in Indonesian.
+
 ## 0.3.3 (2026-12-24)
 
 Update with `composer update sunrice/commerce-midtrans`. Nothing to set for a store whose server key

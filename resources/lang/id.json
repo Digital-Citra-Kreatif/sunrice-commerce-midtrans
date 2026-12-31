@@ -1,8 +1,11 @@
 {
-    "Not configured: add :key to .env. Until then checkout doesn't offer Midtrans.": "Belum dikonfigurasi: tambahkan :key ke .env. Sampai saat itu checkout tidak menawarkan Midtrans.",
-    "Configured (:mode), but Midtrans failed several times: checkout offers the other methods until :time.": "Sudah dikonfigurasi (:mode), tetapi Midtrans beberapa kali gagal: checkout menawarkan metode lain sampai :time.",
-    "Configured (:mode).": "Sudah dikonfigurasi (:mode).",
-    "live": "live",
-    "sandbox": "sandbox",
+    "Midtrans isn't connected in test mode yet, so checkout doesn't offer it. Ask your developer to add the Midtrans test keys.": "Midtrans belum terhubung dalam mode uji, jadi belum muncul di checkout. Minta developer Anda memasang kunci uji Midtrans.",
+    "Midtrans isn't connected for real payments yet, so checkout doesn't offer it. Ask your developer to add the live Midtrans keys.": "Midtrans belum terhubung untuk pembayaran sungguhan, jadi belum muncul di checkout. Minta developer Anda memasang kunci live Midtrans.",
+    "Midtrans failed several times, so checkout offers the other payment methods until :time.": "Midtrans beberapa kali gagal, jadi checkout menawarkan metode pembayaran lain sampai :time.",
+    "Midtrans is connected for real payments.": "Midtrans sudah terhubung untuk pembayaran sungguhan.",
+    "Midtrans is connected in test mode.": "Midtrans sudah terhubung dalam mode uji.",
+    "Real payments aren't connected yet: ask your developer to add the live Midtrans keys before you switch this off.": "Pembayaran sungguhan belum terhubung: minta developer Anda memasang kunci live Midtrans sebelum mode ini dinonaktifkan.",
+    "On: payments are only tests and no money is charged. Off: customers pay real money.": "Aktif: pembayaran hanya uji coba dan tidak ada uang yang ditagih. Nonaktif: pelanggan membayar dengan uang sungguhan.",
+    "Customers pay by card, e-wallet, QRIS or virtual account on Midtrans' payment page. Needs a Midtrans account.": "Pelanggan membayar dengan kartu, e-wallet, QRIS, atau virtual account di halaman pembayaran Midtrans. Butuh akun Midtrans.",
     "Midtrans can't refund :type payments. Transfer the money back yourself and record it as a manual refund.": "Midtrans tidak bisa mengembalikan dana pembayaran :type. Transfer kembali uangnya sendiri, lalu catat sebagai pengembalian dana manual."
 }
