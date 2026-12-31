@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4 (2026-12-31)
 
 - **The settings form says in plain words whether Midtrans is connected**, for tests or for real
   payments, what the Sandbox switch does, and when real payments still need their keys before it is
